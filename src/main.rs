@@ -10,6 +10,9 @@ const RESERVED: &[&str] = &[
     "run", "proxy", "list", "get", "alias", "prune", "clean", "help",
 ];
 
+const CHILD_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+const CHILD_SHUTDOWN_FORCE: std::time::Duration = std::time::Duration::from_secs(10);
+
 const USAGE: &str = "\
 portproxy - stable named URLs for dev servers behind Caddy/Nginx
 
@@ -250,10 +253,8 @@ async fn cmd_run(flags: RunFlags, cmd: Vec<String>) -> Result<i32> {
 
 /// Start every workspace package's `dev` script, each with its own port and
 /// route. Build-only dev scripts run without a route. One wrapper owns all
-/// children; SIGINT/SIGTERM fan out to every process group.
+/// children; terminal signals fan out to every process group.
 async fn run_all(ws: workspace::Workspace, flags: RunFlags) -> Result<i32> {
-    use tokio::signal::unix::{signal, SignalKind};
-
     let project = workspace::project_name(&ws);
     if project.is_empty() {
         bail!("could not infer a project name for the workspace; set one in portproxy.json");
@@ -399,22 +400,22 @@ async fn run_all(ws: workspace::Workspace, flags: RunFlags) -> Result<i32> {
         bail!("no package could be started");
     }
 
-    let mut sigint = signal(SignalKind::interrupt())?;
-    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut relay = SignalRelay::new()?;
     let mut exit = 0i32;
     while !children.is_empty() {
         tokio::select! {
-            _ = sigint.recv() => {
+            sig = relay.recv() => deliver_signal(sig, |sig| {
                 for (_, pg) in &children {
-                    forward(*pg, nix::sys::signal::Signal::SIGINT);
+                    forward(*pg, sig);
+                }
+            }),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                if let Some(sig) = relay.escalation() {
+                    for (_, pg) in &children {
+                        forward(*pg, sig);
+                    }
                 }
             }
-            _ = sigterm.recv() => {
-                for (_, pg) in &children {
-                    forward(*pg, nix::sys::signal::Signal::SIGTERM);
-                }
-            }
-            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
         }
         children.retain_mut(|(child, _)| match child.try_wait() {
             Ok(Some(status)) => {
@@ -446,7 +447,6 @@ async fn exec_passthrough(cmd: &[String]) -> Result<i32> {
 }
 
 async fn run_child(cmd: &[String], port: u16, label: &str, url: Option<&str>) -> Result<i32> {
-    use tokio::signal::unix::{signal, SignalKind};
     let mut c = tokio::process::Command::new(&cmd[0]);
     c.args(&cmd[1..])
         .env("PORT", port.to_string())
@@ -468,15 +468,91 @@ async fn run_child(cmd: &[String], port: u16, label: &str, url: Option<&str>) ->
         .with_context(|| format!("failed to run {:?}", cmd[0]))?;
     let pgid = child.id().map(|p| p as i32);
 
-    let mut sigint = signal(SignalKind::interrupt())?;
-    let mut sigterm = signal(SignalKind::terminate())?;
+    let mut relay = SignalRelay::new()?;
     loop {
         tokio::select! {
             status = child.wait() => {
                 return Ok(exit_code(status?));
             }
-            _ = sigint.recv() => forward(pgid, nix::sys::signal::Signal::SIGINT),
-            _ = sigterm.recv() => forward(pgid, nix::sys::signal::Signal::SIGTERM),
+            sig = relay.recv() => deliver_signal(sig, |sig| forward(pgid, sig)),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {
+                if let Some(sig) = relay.escalation() {
+                    forward(pgid, sig);
+                }
+            }
+        }
+    }
+}
+
+/// Relays terminal signals to child process groups. After a shutdown signal,
+/// children that ignore it get SIGTERM at CHILD_SHUTDOWN_GRACE and SIGKILL at
+/// CHILD_SHUTDOWN_FORCE so the wrapper (and its route) never lingers.
+struct SignalRelay {
+    int: tokio::signal::unix::Signal,
+    term: tokio::signal::unix::Signal,
+    hup: tokio::signal::unix::Signal,
+    quit: tokio::signal::unix::Signal,
+    tstp: tokio::signal::unix::Signal,
+    cont: tokio::signal::unix::Signal,
+    shutdown_started: Option<tokio::time::Instant>,
+    sent_term: bool,
+    sent_kill: bool,
+}
+
+impl SignalRelay {
+    fn new() -> Result<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        Ok(Self {
+            int: signal(SignalKind::interrupt())?,
+            term: signal(SignalKind::terminate())?,
+            hup: signal(SignalKind::hangup())?,
+            quit: signal(SignalKind::quit())?,
+            tstp: signal(SignalKind::from_raw(libc::SIGTSTP))?,
+            cont: signal(SignalKind::from_raw(libc::SIGCONT))?,
+            shutdown_started: None,
+            sent_term: false,
+            sent_kill: false,
+        })
+    }
+
+    async fn recv(&mut self) -> nix::sys::signal::Signal {
+        use nix::sys::signal::Signal::*;
+        let sig = tokio::select! {
+            _ = self.int.recv() => SIGINT,
+            _ = self.term.recv() => SIGTERM,
+            _ = self.hup.recv() => SIGHUP,
+            _ = self.quit.recv() => SIGQUIT,
+            _ = self.tstp.recv() => SIGTSTP,
+            _ = self.cont.recv() => SIGCONT,
+        };
+        if matches!(sig, SIGINT | SIGTERM | SIGHUP | SIGQUIT) {
+            self.shutdown_started
+                .get_or_insert_with(tokio::time::Instant::now);
+        }
+        sig
+    }
+
+    fn escalation(&mut self) -> Option<nix::sys::signal::Signal> {
+        let elapsed = self.shutdown_started?.elapsed();
+        if !self.sent_kill && elapsed >= CHILD_SHUTDOWN_FORCE {
+            self.sent_kill = true;
+            return Some(nix::sys::signal::Signal::SIGKILL);
+        }
+        if !self.sent_term && elapsed >= CHILD_SHUTDOWN_GRACE {
+            self.sent_term = true;
+            return Some(nix::sys::signal::Signal::SIGTERM);
+        }
+        None
+    }
+}
+
+/// Sends `sig` via `send`; SIGTSTP then stops the wrapper too, since Tokio
+/// catches it and the default stop action would otherwise be lost.
+fn deliver_signal(sig: nix::sys::signal::Signal, send: impl Fn(nix::sys::signal::Signal)) {
+    send(sig);
+    if sig == nix::sys::signal::Signal::SIGTSTP {
+        unsafe {
+            libc::raise(libc::SIGSTOP);
         }
     }
 }

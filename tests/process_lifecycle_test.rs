@@ -95,17 +95,20 @@ fn proxy_pid(state: &Path) -> Option<u32> {
 }
 
 fn wrapper_command(state: &Path, listen_port: u16, name: &str, app_port: u16) -> Command {
+    wrapper_command_with(state, listen_port, name, app_port, &["sleep", "30"])
+}
+
+fn wrapper_command_with(
+    state: &Path,
+    listen_port: u16,
+    name: &str,
+    app_port: u16,
+    cmd: &[&str],
+) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_portproxy"));
     command
-        .args([
-            "run",
-            "--name",
-            name,
-            "--app-port",
-            &app_port.to_string(),
-            "sleep",
-            "30",
-        ])
+        .args(["run", "--name", name, "--app-port", &app_port.to_string()])
+        .args(cmd)
         .env("PORTPROXY_STATE_DIR", state)
         .env("PORTPROXY_LISTEN", format!("127.0.0.1:{listen_port}"))
         .env_remove("PORTPROXY")
@@ -173,6 +176,102 @@ fn exited_proxy_is_reaped_while_wrapper_stays_alive() {
         wrapper.is_running(),
         "wrapper exited instead of reaping its proxy child"
     );
+}
+
+#[test]
+fn wrapper_forwards_hangup_and_quit_to_child() {
+    for (signal, name) in [
+        (Signal::SIGHUP, "hangup-forward"),
+        (Signal::SIGQUIT, "quit-forward"),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let listen_port = unused_port();
+        let mut wrapper = ManagedWrapper {
+            child: wrapper_command(state.path(), listen_port, name, unused_port())
+                .spawn()
+                .unwrap(),
+        };
+        let wrapper_pid = wrapper.pid();
+
+        assert!(
+            wait_until(PROCESS_TIMEOUT, || {
+                route_owners(state.path()).contains(&wrapper_pid)
+            }),
+            "wrapper did not register its route for {name}"
+        );
+
+        kill(Pid::from_raw(wrapper_pid as i32), signal).unwrap();
+
+        assert!(
+            wait_until(Duration::from_secs(3), || !wrapper.is_running()),
+            "wrapper did not exit after {signal:?}"
+        );
+        assert!(
+            wait_until(Duration::from_secs(3), || {
+                !route_owners(state.path()).contains(&wrapper_pid)
+            }),
+            "route was not removed after {signal:?}"
+        );
+    }
+}
+
+#[test]
+fn wrapper_escalates_shutdown_for_stubborn_child() {
+    let state = tempfile::tempdir().unwrap();
+    let listen_port = unused_port();
+    let mut wrapper = ManagedWrapper {
+        child: wrapper_command_with(
+            state.path(),
+            listen_port,
+            "stubborn",
+            unused_port(),
+            &[
+                "sh",
+                "-c",
+                "trap '' INT TERM HUP QUIT; while :; do sleep 1; done",
+            ],
+        )
+        .spawn()
+        .unwrap(),
+    };
+    let wrapper_pid = wrapper.pid();
+
+    assert!(wait_until(PROCESS_TIMEOUT, || {
+        route_owners(state.path()).contains(&wrapper_pid)
+    }));
+
+    kill(Pid::from_raw(wrapper_pid as i32), Signal::SIGTERM).unwrap();
+    assert!(wait_until(Duration::from_secs(13), || !wrapper.is_running()));
+    assert!(!route_owners(state.path()).contains(&wrapper_pid));
+}
+
+#[test]
+fn wrapper_forwards_stop_and_continue_to_child() {
+    let state = tempfile::tempdir().unwrap();
+    let listen_port = unused_port();
+    let mut wrapper = ManagedWrapper {
+        child: wrapper_command(state.path(), listen_port, "stop-forward", unused_port())
+            .spawn()
+            .unwrap(),
+    };
+    let wrapper_pid = wrapper.pid();
+
+    assert!(wait_until(PROCESS_TIMEOUT, || {
+        route_owners(state.path()).contains(&wrapper_pid)
+    }));
+
+    kill(Pid::from_raw(wrapper_pid as i32), Signal::SIGTSTP).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || {
+        process_state(wrapper_pid) == Some('T')
+    }));
+
+    kill(Pid::from_raw(wrapper_pid as i32), Signal::SIGCONT).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || {
+        process_state(wrapper_pid).is_some_and(|state| state != 'T')
+    }));
+
+    kill(Pid::from_raw(wrapper_pid as i32), Signal::SIGTERM).unwrap();
+    assert!(wait_until(Duration::from_secs(3), || !wrapper.is_running()));
 }
 
 #[test]
