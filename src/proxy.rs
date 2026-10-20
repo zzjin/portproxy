@@ -500,6 +500,7 @@ fn sort_plain_active_apps(routes: &mut [&Route]) {
     });
 }
 
+const FAVICON_SVG: &str = include_str!("../favicon.svg");
 const ARROW_SVG: &str = r#"<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6.5 3.5L11 8l-4.5 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 
 fn route_items(scheme: &str, host: &str, routes: &[&Route]) -> String {
@@ -597,6 +598,16 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
     display: flex;
     flex-direction: column;
     align-items: center;
+  }}
+  .brand-icon {{
+    width: 48px;
+    height: 48px;
+    margin-bottom: 24px;
+  }}
+  .brand-icon svg {{
+    display: block;
+    width: 100%;
+    height: 100%;
   }}
   .hero h1 {{
     font-family: var(--font-mono);
@@ -724,7 +735,11 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
 </head>
 <body>
 <div class="page">
-<div class="hero"><h1>404</h1><h2>Not Found</h2></div>
+<div class="hero">
+<div class="brand-icon" aria-hidden="true">{FAVICON_SVG}</div>
+<h1>404</h1>
+<h2>Not Found</h2>
+</div>
 <div class="content">
 <p class="desc">No app named <code>{label}</code></p>
 {list}
@@ -897,6 +912,8 @@ mod tests {
         assert!(html.contains("http://demo-api-billing.localhost:1355"));
         assert!(html.contains("Other running apps"));
         assert!(html.contains("other-api"));
+        assert!(html.contains("class=\"brand-icon\""));
+        assert!(html.contains(FAVICON_SVG.trim()));
     }
 
     #[test]

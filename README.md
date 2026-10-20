@@ -1,5 +1,7 @@
 # portproxy
 
+<img src="./favicon.svg" alt="" width="96" height="96">
+
 Stable named URLs for local dev servers running **behind a TLS-terminating
 reverse proxy** (Caddy, Nginx, ...). Inspired by
 [vercel-labs/portless](https://github.com/vercel-labs/portless) (auto naming,

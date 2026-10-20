@@ -323,6 +323,8 @@ async fn unknown_label_404_lists_routes() {
         body.contains("href=\"https://github.com/zzjin/portproxy\""),
         "{body}"
     );
+    assert!(body.contains("class=\"brand-icon\""), "{body}");
+    assert!(body.contains("viewBox=\"0 0 24 24\""), "{body}");
     assert!(
         body.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))),
         "{body}"
