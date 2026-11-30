@@ -1,9 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 24 24" role="img" aria-labelledby="portproxy-title">
   <title id="portproxy-title">portproxy — stable named local routes</title>
-  <rect width="24" height="24" rx="5" fill="#0070f3"/>
-  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M15 9.75l5.5-1.5M15 14.25l5.5 1.5" stroke-width="1.4"/>
-    <path d="M14.75 6.5H13.5a3 3 0 0 0-3 3v5a3 3 0 0 0 3 3h1.25" stroke-width="2"/>
+  <style>
+    svg:root { color: #171717; }
+    @media (prefers-color-scheme: dark) {
+      svg:root { color: #ededed; }
+    }
+  </style>
+  <g transform="translate(.65 .8)" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke-width="1.7">
+      <path d="M6.5 19.2V11.15"/>
+      <path d="M6.5 6h6.7"/>
+      <path d="M11.2 14.5h2.6A3 3 0 0 0 16.8 11.5V9.1"/>
+    </g>
+    <g stroke-width="1.4">
+      <path d="m4.75 12.5 1.75-1.75 1.75 1.75"/>
+      <path d="m11.85 4.25 1.75 1.75-1.75 1.75"/>
+      <path d="m15.05 10.45 1.75-1.75 1.75 1.75"/>
+    </g>
   </g>
-  <path d="M4 11h9c.9 0 1.65.3 2.5.3H21a.7.7 0 0 1 0 1.4h-5.5c-.85 0-1.6.3-2.5.3H4a1 1 0 0 1 0-2Z" fill="#fff"/>
 </svg>
