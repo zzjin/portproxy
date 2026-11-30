@@ -563,7 +563,6 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
     --surface: #fafafa;
     --text-2: #666;
     --text-3: #a1a1a1;
-    --accent: #0070f3;
     --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   }}
@@ -575,7 +574,6 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
       --surface: #111;
       --text-2: #888;
       --text-3: #666;
-      --accent: #3291ff;
     }}
   }}
   html {{ height: 100%; }}
@@ -600,9 +598,10 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
     align-items: center;
   }}
   .brand-icon {{
-    width: 48px;
-    height: 48px;
-    margin-bottom: 24px;
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
   }}
   .brand-icon svg {{
     display: block;
@@ -671,10 +670,8 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
   .card-link .name {{
     font-size: 14px;
     font-weight: 500;
-    transition: color 0.15s ease;
     overflow-wrap: anywhere;
   }}
-  .card-link:hover .name {{ color: var(--accent); }}
   .card-link .meta {{
     display: flex;
     align-items: center;
@@ -719,6 +716,10 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
     padding: 32px 0;
   }}
   .footer {{
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     margin-top: 64px;
     font-size: 11px;
     color: var(--text-3);
@@ -726,17 +727,18 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
     letter-spacing: 0.08em;
   }}
   .footer a {{
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: inherit;
     text-decoration: none;
-    transition: color 0.15s ease;
   }}
-  .footer a:hover {{ color: var(--accent); }}
+  .footer a:hover {{ text-decoration: underline; }}
 </style>
 </head>
 <body>
 <div class="page">
 <div class="hero">
-<div class="brand-icon" aria-hidden="true">{FAVICON_SVG}</div>
 <h1>404</h1>
 <h2>Not Found</h2>
 </div>
@@ -748,7 +750,7 @@ fn not_found_html(label: &str, host: &str, scheme: &str, active: &[Route]) -> St
 <div class="terminal"><span class="prompt">$ </span>portproxy {label} your-command<br><span class="prompt">$ </span>portproxy run your-command</div>
 </div>
 </div>
-<p class="footer"><a href="https://github.com/zzjin/portproxy" rel="noreferrer">portproxy</a> v{VERSION}</p>
+<div class="footer"><a href="https://github.com/zzjin/portproxy" rel="noreferrer"><span class="brand-icon" aria-hidden="true">{FAVICON_SVG}</span><span>portproxy</span></a><span>v{VERSION}</span></div>
 </div>
 </body>
 </html>"#
@@ -914,6 +916,20 @@ mod tests {
         assert!(html.contains("other-api"));
         assert!(html.contains("class=\"brand-icon\""));
         assert!(html.contains(FAVICON_SVG.trim()));
+        assert!(FAVICON_SVG.contains("stroke=\"currentColor\""));
+        assert!(FAVICON_SVG.contains("svg:root { color: #171717; }"));
+        assert!(FAVICON_SVG.contains("prefers-color-scheme: dark"));
+        assert!(FAVICON_SVG.contains("svg:root { color: #ededed; }"));
+        assert!(!FAVICON_SVG.contains("<rect"));
+        assert!(!html.contains("--accent"));
+        assert!(!html.contains("LinkText"));
+        assert!(!html.contains("VisitedText"));
+        let footer = html.find("<div class=\"footer\">").unwrap();
+        let icon = html.find("class=\"brand-icon\"").unwrap();
+        assert!(
+            icon > footer,
+            "brand icon belongs in the footer, not the hero"
+        );
     }
 
     #[test]
